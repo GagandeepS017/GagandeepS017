@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Friday Deploy</title>
+<meta name="description" content="A tiny arcade game by Gagandeep Shivanna. Grab commits, plant tests, ship before the bugs get you.">
+<style>
+@font-face{font-family:Jersey;src:url(jersey10.woff2) format("woff2");font-display:swap}
+:root{--ink:#1e2140;--deep:#14162c;--tomato:#f4502f;--mint:#cff3dd;--sun:#ffc93c;--green:#2da44e;--paper:#fff6e4}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--ink);color:var(--paper);font:24px/1.15 Jersey,ui-monospace,monospace;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh;overflow:hidden;
+padding:max(10px,env(safe-area-inset-top)) 16px max(12px,env(safe-area-inset-bottom));gap:10px;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+header,footer{width:min(100%,560px);margin:0 auto;display:flex;align-items:center;gap:14px}
+#day{font-size:32px;min-width:118px;color:var(--sun)}
+#bar{flex:1;height:18px;background:var(--deep);border-radius:4px;position:relative;overflow:hidden}
+#fill{height:100%;width:0;background:var(--green)}
+#goal{position:absolute;top:0;bottom:0;left:70%;width:4px;background:var(--sun)}
+#lives,#score{white-space:nowrap;font-variant-numeric:tabular-nums}
+#stage{position:relative;display:grid;place-items:center;touch-action:none;min-height:0}
+canvas{display:block;border-radius:10px}
+#panel{position:absolute;width:min(94%,400px);background:var(--paper);color:var(--ink);border-radius:12px;padding:22px 24px 24px;text-align:center}
+#panel[hidden]{display:none}
+#panel h1{font-size:60px;line-height:.85;margin:0 0 12px;font-weight:400;color:#c93516;text-wrap:balance}
+#panel p{margin:0 0 16px;font-size:25px;text-wrap:pretty}
+#panel a{color:#4a27a8}
+button{font:inherit;border:0;border-radius:8px;cursor:pointer;min-height:48px;padding:6px 20px;background:var(--sun);color:var(--ink);touch-action:manipulation}
+button:hover{background:#ffd866}button:active{transform:translateY(2px)}
+button:focus-visible,a:focus-visible{outline:4px solid #6b3fd4;outline-offset:3px}
+#go{font-size:32px;padding:8px 30px}
+#drop{flex:1;font-size:28px}#drop:disabled{background:#3a3e66;color:#b9bddd;cursor:default}
+#snd{background:#3a3e66;color:var(--paper)}#snd:hover{background:#4a4f80}
+@media (max-width:420px){#panel h1{font-size:50px}#panel p{font-size:23px}#day{min-width:0;font-size:28px}header{gap:10px}}
+</style>
+</head>
+<body>
+<header><span id="day">Monday</span><span id="bar" role="progressbar" aria-label="Commits collected"><span id="fill" style="display:block"></span><span id="goal"></span></span><span id="lives"></span><span id="score">0</span></header>
+<main id="stage"><canvas id="c" aria-label="Game board"></canvas><section id="panel" aria-live="polite"></section></main>
+<footer><button id="drop" type="button">Drop test</button><button id="snd" type="button" aria-pressed="false">Sound off</button></footer>
+<script>
+const SPR={"robot": [".....yy.....", ".....kk.....", "..kkkkkkkk..", ".krrrrrrrrk.", ".krrrrrrrrk.", ".krkkkkkkrk.", ".krkkkkkkrk.", ".krkkkkkkrk.", ".krrrrrrrrk.", "..kkkkkkkk..", "..kk....kk..", "............"], "bug": ["..k......k..", "...k....k...", "....kkkk....", ".k.kwppwk.k.", "..kppkkppk..", ".kkppkkppkk.", "..kppkkppk..", ".kkppkkppkk.", "..kppkkppk..", ".k.kppppk.k.", "....kkkk....", "............"]};
+const COLS=13,ROWS=15,GOAL=.7,$=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
+const PAL={k:'#1e2140',r:'#f4502f',y:'#ffc93c',p:'#7a45e6',w:'#ffffff'};
+const DAYS=[
+ {name:'Monday',bugs:2,speed:2.5,smart:.45,fact:'Gagan spent two years building Java and Spring Boot services in production.'},
+ {name:'Tuesday',bugs:2,speed:2.9,smart:.6,fact:'Top Graduate of the Class in his M.Sc. in Computer Science, with a final grade of 1.2.'},
+ {name:'Wednesday',bugs:3,speed:3,smart:.6,fact:'For his thesis he did 560 runs to see how LLMs break Terraform, and how they repair it.'},
+ {name:'Thursday',bugs:3,speed:3.3,smart:.7,fact:'He built DataGrid, where you ask your data questions in plain English. <a href="https://datagrid.gagandeep.app" target="_blank" rel="noopener">Try it</a>.'},
+ {name:'Friday',bugs:4,speed:3.4,smart:.7,fact:'You deployed on a Friday and nothing caught fire. <a href="https://www.linkedin.com/in/gagandeep-s017" target="_blank" rel="noopener">Gagan would like to meet you</a>.'}];
+const DIRS=[[1,0],[0,1],[-1,0],[0,-1]],key=(x,y)=>y*COLS+x;
+let S={mode:'title',day:0,lives:3,score:0},cell=30,sound=false,ac,want=null;
+const rnd=Math.random,pick=a=>a[rnd()*a.length|0];
+function maze(){
+ const m=Array(COLS*ROWS).fill(1),open=(x,y)=>!m[key(x,y)],stack=[[1,1]];m[key(1,1)]=0;
+ const nb=(x,y,want)=>DIRS.filter(([a,b])=>{const X=x+2*a,Y=y+2*b;return X>0&&Y>0&&X<COLS-1&&Y<ROWS-1&&want(x+a,y+b,X,Y)});
+ while(stack.length){const [x,y]=stack[stack.length-1],o=nb(x,y,(a,b,X,Y)=>m[key(X,Y)]);
+  if(!o.length){stack.pop();continue}const [a,b]=pick(o);m[key(x+a,y+b)]=0;m[key(x+2*a,y+2*b)]=0;stack.push([x+2*a,y+2*b])}
+ // no dead ends: every corridor is a loop you can escape through
+ for(let y=1;y<ROWS;y+=2)for(let x=1;x<COLS;x+=2)while(DIRS.filter(([a,b])=>open(x+a,y+b)).length<2){const [a,b]=pick(nb(x,y,(a,b)=>m[key(a,b)]));m[key(x+a,y+b)]=0}
+ return m}
+const free=(x,y)=>!S.m[key(x,y)];
+function dist(sx,sy,block){const d=Array(COLS*ROWS).fill(1e3),q=[[sx,sy]];d[key(sx,sy)]=0;
+ for(let i=0;i<q.length;i++){const [x,y]=q[i];for(const [a,b] of DIRS){const k=key(x+a,y+b);if(!S.m[k]&&d[k]===1e3&&!(block&&block.has(k))){d[k]=d[key(x,y)]+1;q.push([x+a,y+b])}}}return d}
+const ent=(x,y,speed)=>({x,y,dx:0,dy:0,t:0,speed,px:()=>0});
+const at=e=>[e.x+e.dx*e.t,e.y+e.dy*e.t],near=e=>[Math.round(e.x+e.dx*e.t),Math.round(e.y+e.dy*e.t)];
+function spawn(){S.p=ent(1,1,5.2);S.face=[1,0];want=null;const d=dist(1,1),far=[...d.keys()].filter(k=>d[k]<1e3).sort((a,b)=>d[b]-d[a]);
+ S.bugs=Array.from({length:DAYS[S.day].bugs},(_,i)=>{const k=far[i*5];return{...ent(k%COLS,k/COLS|0,DAYS[S.day].speed),dead:0}});S.wait=1.1}
+function level(day){S.day=day;S.m=maze();S.dots=new Set();S.m.forEach((w,k)=>{if(!w&&k!==key(1,1))S.dots.add(k)});S.total=S.dots.size;S.got=0;S.tests=2;S.traps=new Set();S.pad=null;S.fx=[];spawn();hud()}
+function beep(f,d=.07,type='square'){if(!sound||S.mode!=='play')return;ac=ac||new AudioContext();const o=ac.createOscillator(),v=ac.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(.05,ac.currentTime);v.gain.exponentialRampToValueAtTime(.001,ac.currentTime+d);o.connect(v).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+function pop(x,y,c,n=8){for(let i=0;i<n;i++){const a=i/n*6.28;S.fx.push({x,y,vx:Math.cos(a)*3,vy:Math.sin(a)*3,t:.4,c})}}
+function arrive(x,y){const k=key(x,y);
+ if(S.dots.delete(k)){S.got++;S.score+=10;beep(420+S.got*4);if(S.got%20===0&&S.tests<3)S.tests++;
+  if(!S.pad&&S.got>=S.total*GOAL){const d=dist(x,y);S.pad=[...d.keys()].filter(i=>d[i]<1e3).sort((a,b)=>d[b]-d[a])[0];beep(900,.3)}hud()}
+ if(S.pad===k){S.score+=200;won()}}
+function drop(){if(!['play','title'].includes(S.mode)||S.wait>0||!S.tests)return;const [x,y]=near(S.p),k=key(x,y);if(S.traps.has(k))return;S.traps.add(k);S.tests--;beep(220,.1);hud()}
+function go(e,dt,choose,land){
+ if(!e.dx&&!e.dy)choose(e);if(!e.dx&&!e.dy)return;e.t+=e.speed*dt;
+ if(e.t>=1){e.x+=e.dx;e.y+=e.dy;e.t-=1;land&&land(e.x,e.y);choose(e);if(!e.dx&&!e.dy)e.t=0}}
+function steer(e){if(want&&free(e.x+want[0],e.y+want[1])){[e.dx,e.dy]=want}else if(!free(e.x+e.dx,e.y+e.dy)){e.dx=e.dy=0}if(e.dx||e.dy)S.face=[e.dx,e.dy]}
+function hunt(e){const [px,py]=near(S.p),d=dist(px,py);let o=DIRS.filter(([a,b])=>free(e.x+a,e.y+b)&&!(a===-e.dx&&b===-e.dy&&(e.dx||e.dy)));if(!o.length)o=DIRS.filter(([a,b])=>free(e.x+a,e.y+b));
+ const c=rnd()<DAYS[S.day].smart?o.reduce((m,v)=>d[key(e.x+v[0],e.y+v[1])]<d[key(e.x+m[0],e.y+m[1])]?v:m):pick(o);[e.dx,e.dy]=c}
+// attract mode: the machine plays itself behind the title screen
+function pilot(e){const live=S.bugs.filter(b=>!b.dead),bd=live.map(b=>dist(...near(b))),risk=k=>Math.min(99,...bd.map(d=>d[k])),block=new Set();for(let k=0;k<COLS*ROWS;k++)if(!S.m[k]&&risk(k)<3)block.add(k);
+ const here=key(e.x,e.y);if(risk(here)<=3&&S.tests)drop();
+ const d=dist(e.x,e.y,block),goals=S.pad!=null?[S.pad]:[...S.dots],t=goals.filter(k=>d[k]<1e3).sort((a,b)=>d[a]-d[b])[0];let step;
+ if(t!=null&&t!==here){const back=dist(t%COLS,t/COLS|0,new Set([...block].filter(k=>k!==here)));step=DIRS.filter(([a,b])=>free(e.x+a,e.y+b)).sort((u,v)=>back[key(e.x+u[0],e.y+u[1])]-back[key(e.x+v[0],e.y+v[1])])[0]}
+ else step=DIRS.filter(([a,b])=>free(e.x+a,e.y+b)).sort((u,v)=>risk(key(e.x+v[0],e.y+v[1]))-risk(key(e.x+u[0],e.y+u[1])))[0];
+ want=step;steer(e)}
+function step(dt){
+ S.fx=S.fx.filter(f=>(f.t-=dt)>0);S.fx.forEach(f=>{f.x+=f.vx*dt;f.y+=f.vy*dt});
+ if(!['play','title'].includes(S.mode))return;if(S.wait>0){S.wait-=dt;return}
+ const p=S.p,auto=S.mode==='title'||S.auto;
+ if(!auto&&want&&(p.dx||p.dy)&&want[0]===-p.dx&&want[1]===-p.dy){p.x+=p.dx;p.y+=p.dy;p.dx*=-1;p.dy*=-1;p.t=1-p.t;S.face=[p.dx,p.dy]}
+ go(p,dt,auto?pilot:steer,arrive);if(!['play','title'].includes(S.mode))return;
+ for(const b of S.bugs){if(b.dead){b.dead-=dt;if(b.dead<=0){const d=dist(...near(p)),k=[...d.keys()].filter(i=>d[i]<1e3).sort((a,c)=>d[c]-d[a])[0];Object.assign(b,{x:k%COLS,y:k/COLS|0,dx:0,dy:0,t:0,dead:0})}continue}
+  go(b,dt,hunt);const [bx,by]=at(b),k=key(...near(b));
+  if(S.traps.has(k)){S.traps.delete(k);b.dead=7;S.score+=100;pop(bx,by,'#7a45e6');beep(140,.2,'sawtooth');hud();continue}
+  const [x,y]=at(p);if(Math.hypot(x-bx,y-by)<.62){pop(x,y,'#f4502f',12);beep(90,.4,'sawtooth');if(S.mode==='title'){level(S.day);return}S.lives--;hud();if(S.lives<=0)return over();spawn();return}}}
+function say(h,p,b,fn){const el=$('panel');el.innerHTML=`<h1>${h}</h1><p>${p}</p><button id="go" type="button">${b}</button>`;el.hidden=false;$('go').onclick=fn;$('go').focus({preventScroll:true})}
+function play(day,fresh){if(fresh){S.score=0;S.lives=3}S.mode='play';$('panel').hidden=true;document.activeElement&&document.activeElement.blur();level(day)}
+function won(){if(S.mode==='title'){level((S.day+1)%5);return}S.mode='card';const d=DAYS[S.day],last=S.day===4;
+ say(last?'Shipped it':d.name+' shipped',d.fact,last?'Play again':'Start '+DAYS[S.day+1].name,()=>play(last?0:S.day+1,last))}
+function over(){S.mode='over';say('The bugs won','You made it to '+DAYS[S.day].name+' with '+S.score+' points.','Retry '+DAYS[S.day].name,()=>play(S.day,true))}
+function title(){S.mode='title';level(0);const t=matchMedia('(pointer:coarse)').matches;
+ say('Friday Deploy','Grab the green commits. Drop tests to squash the bugs. Reach the deploy pad and survive until Friday.<br><br>'+(t?'Swipe to steer.':'Arrow keys to steer, space to drop a test.')+'<br><br>Made by <a href="https://github.com/GagandeepS017">Gagandeep Shivanna</a>','Start Monday',()=>play(0,true))}
+function hud(){if(S.mode==='title'){$('day').textContent='Insert coffee';$('lives').textContent='';$('score').textContent=''}else{$('day').textContent=DAYS[S.day].name;$('lives').textContent='♥'.repeat(S.lives);$('lives').setAttribute('aria-label',S.lives+' lives');$('score').textContent=S.score}
+ $('fill').style.width=S.got/S.total*100+'%';$('bar').setAttribute('aria-valuenow',Math.round(S.got/S.total*100));$('drop').textContent='Drop test ('+S.tests+')';$('drop').disabled=S.mode!=='play'||!S.tests}
+const cache={};
+function sprite(n,size){const k=n+size;if(cache[k])return cache[k];const c=document.createElement('canvas'),x=c.getContext('2d'),u=size/12;c.width=c.height=size;SPR[n].forEach((r,j)=>[...r].forEach((ch,i)=>{if(PAL[ch]){x.fillStyle=PAL[ch];x.fillRect(Math.floor(i*u),Math.floor(j*u),Math.ceil(u),Math.ceil(u))}}));return cache[k]=c}
+function box(x,y,w,h,r,c){g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function draw(now){const c=cell;g.fillStyle='#cff3dd';g.fillRect(0,0,cv.width,cv.height);
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)if(S.m[key(x,y)]){g.fillStyle='#16304a';g.fillRect(x*c,y*c,c+.5,c+.5)}
+ for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++)if(S.m[key(x,y)]){g.fillStyle='#2b5876';g.fillRect(x*c,y*c,c+.5,(y+1<ROWS&&!S.m[key(x,y+1)]?c*.74:c+.5))}
+ const G=['#8fdca5','#56c078','#2da44e','#1c7a38'];S.dots.forEach(k=>{const x=k%COLS,y=k/COLS|0;box((x+.35)*c,(y+.35)*c,c*.3,c*.3,c*.06,G[(x*7+y*3)%4])});
+ if(S.pad!=null){const x=S.pad%COLS,y=S.pad/COLS|0,q=.06+.05*Math.sin(now/140);box((x+q)*c,(y+q)*c,c*(1-2*q),c*(1-2*q),c*.16,'#ffc93c');g.fillStyle='#1e2140';g.beginPath();g.moveTo((x+.5)*c,(y+.2)*c);g.lineTo((x+.78)*c,(y+.52)*c);g.lineTo((x+.6)*c,(y+.52)*c);g.lineTo((x+.6)*c,(y+.78)*c);g.lineTo((x+.4)*c,(y+.78)*c);g.lineTo((x+.4)*c,(y+.52)*c);g.lineTo((x+.22)*c,(y+.52)*c);g.fill()}
+ S.traps.forEach(k=>{const x=k%COLS,y=k/COLS|0;box((x+.12)*c,(y+.12)*c,c*.76,c*.76,c*.14,'#ffffff');g.strokeStyle='#1c7a38';g.lineWidth=c*.13;g.lineCap='round';g.lineJoin='round';g.beginPath();g.moveTo((x+.3)*c,(y+.52)*c);g.lineTo((x+.45)*c,(y+.67)*c);g.lineTo((x+.71)*c,(y+.35)*c);g.stroke()});
+ for(const b of S.bugs)if(!b.dead){const [x,y]=at(b);g.save();g.translate((x+.5)*c,(y+.5)*c);g.rotate(Math.atan2(b.dy,b.dx)+Math.PI/2+Math.sin(now/60+b.speed)*.08);g.drawImage(sprite('bug',Math.round(c*1.02)),-c*.51,-c*.51);g.restore()}
+ const [x,y]=at(S.p),bob=(S.p.dx||S.p.dy)?Math.abs(Math.sin(now/70))*c*.07:0,u=c*1.08/12,ox=(x-.04)*c,oy=(y-.06)*c-bob;
+ if(!(S.wait>0&&Math.floor(now/120)%2&&S.mode==='play')){g.drawImage(sprite('robot',Math.round(c*1.08)),ox,oy);g.fillStyle='#7df0ff';for(const e of [4,7])g.fillRect(ox+(e+S.face[0]*.8)*u,oy+(5.5+S.face[1]*.5)*u,u*1.2,u*2)}
+ S.fx.forEach(f=>{g.globalAlpha=f.t/.4;g.fillStyle=f.c;g.fillRect((f.x+.42)*c,(f.y+.42)*c,c*.18,c*.18)});g.globalAlpha=1}
+function fit(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,3);cell=Math.max(8,Math.floor(Math.min(r.width/COLS,r.height/ROWS)*d));cv.width=cell*COLS;cv.height=cell*ROWS;cv.style.width=cv.width/d+'px';cv.style.height=cv.height/d+'px'}
+const K={ArrowRight:0,d:0,ArrowDown:1,s:1,ArrowLeft:2,a:2,ArrowUp:3,w:3};
+addEventListener('keydown',e=>{if(S.mode!=='play'||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.length===1?e.key.toLowerCase():e.key;if(k in K){want=DIRS[K[k]];e.preventDefault()}else if(k===' '&&e.target!==$('snd')){e.preventDefault();if(!e.repeat)drop()}});
+let o=null;$('stage').addEventListener('pointerdown',e=>{o=[e.clientX,e.clientY]});
+addEventListener('pointermove',e=>{if(!o||S.mode!=='play')return;const x=e.clientX-o[0],y=e.clientY-o[1];if(Math.hypot(x,y)>18){want=Math.abs(x)>Math.abs(y)?[Math.sign(x),0]:[0,Math.sign(y)];o=[e.clientX,e.clientY]}});
+for(const t of ['pointerup','pointercancel'])addEventListener(t,()=>o=null);
+// phones swallow the click of the first tap after a swipe, so act on touch and keep click for keyboards
+$('drop').addEventListener('pointerdown',e=>{e.preventDefault();drop()});$('drop').onclick=e=>{if(!e.detail)drop()};
+$('stage').addEventListener('touchstart',e=>{if(S.mode==='play')e.preventDefault()},{passive:false});$('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'Sound on':'Sound off';$('snd').setAttribute('aria-pressed',sound);$('snd').blur()};
+new ResizeObserver(fit).observe($('stage'));
+let last=0;function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(!document.hidden&&!S.hold)step(dt);draw(now);requestAnimationFrame(frame)}
+title();fit();requestAnimationFrame(frame);
+window.game={get S(){return S},step,draw,play,fit,title};
+</script>
+</body>
+</html>
